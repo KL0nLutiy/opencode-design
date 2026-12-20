@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Design</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#efeeec,#161616);--dot:light-dark(#d9d7d3,#262626);--bar:light-dark(#fff,#1c1c1c);--line:light-dark(#e2e0dc,#2e2e2e);--ink:light-dark(#1d1c1a,#ededed);--weak:light-dark(#6f6c66,#9a9a9a);--hover:light-dark(#f0efec,#2a2a2a);--accent:#3b82f6}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;font:13px/1.4 Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;background:none;border:0;border-radius:6px;height:28px;padding:0 10px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--hover)}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--hover);font-weight:600}
+button.primary{background:var(--ink);color:var(--bar);font-weight:600}
+header{display:flex;align-items:center;gap:4px;padding:6px 8px;background:var(--bar);border-bottom:1px solid var(--line)}
+#tabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+#tabs button{max-width:180px;overflow:hidden;text-overflow:ellipsis;flex:none}
+main{position:relative;flex:1;min-height:0;overflow:hidden}
+#board{position:absolute;inset:0;cursor:grab;background-image:radial-gradient(var(--dot) 1px,transparent 1px);background-size:24px 24px;touch-action:none}
+#board.drag{cursor:grabbing}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+.art{position:absolute}
+.art .name{position:absolute;left:0;bottom:100%;transform-origin:0 100%;padding-bottom:6px;color:var(--weak);white-space:nowrap;cursor:pointer}
+.art .name:hover{color:var(--ink)}
+iframe{display:block;border:0;background:#fff}
+.art iframe{box-shadow:0 1px 2px #0002,0 8px 32px #0002}
+.art .shield{position:absolute;inset:0}
+#screen{position:absolute;inset:0;display:flex;justify-content:center;overflow:auto}
+#screen iframe{height:100%;width:100%;flex:none}
+#empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:6px;padding:24px;pointer-events:none}
+#empty b{font-size:17px}
+#empty span{color:var(--weak);max-width:360px}
+#busy{position:absolute;left:12px;bottom:12px;padding:6px 14px;border-radius:99px;background:var(--bar);border:1px solid var(--line);box-shadow:0 4px 16px #0003;pointer-events:none}
+#busy::before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;border-radius:50%;background:var(--accent);animation:p 1.2s infinite alternate}
+@keyframes p{to{opacity:.25}}
+@media (prefers-reduced-motion:reduce){#busy::before{animation:none}}
+#zoom{position:absolute;right:12px;bottom:12px;display:flex;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:2px}
+#mark{position:fixed;border:2px solid var(--accent);background:#3b82f622;border-radius:3px;pointer-events:none;z-index:5}
+#note{position:fixed;z-index:6;width:290px;padding:10px;background:var(--bar);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 32px #0004}
+#note p{margin:0 0 6px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#note textarea{width:100%;height:66px;resize:vertical;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+#note div{display:flex;justify-content:flex-end;gap:4px;margin-top:8px}
+.commenting #board,.commenting .shield{cursor:crosshair}
+</style>
+<header id="bar" hidden>
+  <div id="tabs" role="tablist" aria-label="Mockups"></div>
+  <div id="widths" hidden><button data-w="0">Fit</button><button data-w="1440">Desktop</button><button data-w="820">Tablet</button><button data-w="390">Phone</button></div>
+  <button id="comment" aria-pressed="false" title="Click an element to comment on it (C)">Comment</button>
+  <button id="implement" class="primary" title="Ask OpenCode to build this design in your code">Implement in code</button>
+</header>
+<main>
+  <div id="board"><div id="world"></div></div>
+  <div id="screen" hidden></div>
+  <div id="empty"><b>What should we design?</b><span>Describe a screen or a flow in the chat. The mockups will appear here.</span></div>
+  <div id="zoom"><button id="out" aria-label="Zoom out">−</button><button id="pct" title="Fit all mockups (0)">100%</button><button id="in" aria-label="Zoom in">+</button></div>
+  <div id="busy" role="status" hidden>Designing…</div>
+</main>
+<div id="mark" hidden></div>
+<form id="note" hidden><p></p><textarea placeholder="What should change here?" aria-label="Comment"></textarea><div><button type="button" id="cancel">Cancel</button><button class="primary">Add to chat</button></div></form>
+<script>
+const $ = (id) => document.getElementById(id)
+const GAP = 120
+let data = { files: [], shared: 0 }, open = null, commenting = false, target = null, linked = false
+let cam = { x: 0, y: 0, z: 1 }, moved = false
+const arts = new Map() // path -> { el, frame, v, h }
+const post = (message) => fetch("/message", { method: "POST", body: JSON.stringify(message) })
+const src = (f) => `/mock/${f.path.split("/").map(encodeURIComponent).join("/")}?v=${f.v}-${data.shared}`
+
+function applyCam() {
+  $("world").style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.z})`
+  for (const a of arts.values()) a.name.style.transform = `scale(${1 / cam.z})`
+  $("pct").textContent = Math.round(cam.z * 100) + "%"
+}
+function layout() {
+  // Rows of similar width: phones sit side by side, desktops wrap into a grid.
+  const perRow = Math.max(3600, ...data.files.map((f) => f.w))
+  let x = 0, y = 0, row = 0, right = 0
+  for (const f of data.files) {
+    const a = arts.get(f.path)
+    if (x && x + f.w > perRow) { x = 0; y += row + GAP * 1.6; row = 0 }
+    Object.assign(a.el.style, { left: x + "px", top: y + "px", width: f.w + "px", height: a.h + "px" })
+    Object.assign(a.frame.style, { width: f.w + "px", height: a.h + "px" })
+    x += f.w + GAP; row = Math.max(row, a.h); right = Math.max(right, x - GAP)
+  }
+  return { w: right, h: y + row }
+}
+function fit() {
+  const size = layout(), box = $("board").getBoundingClientRect()
+  if (!size.w || !box.width) return
+  const z = Math.min(1, (box.width - 64) / size.w, Math.max((box.height - 100) / size.h, 0.12))
+  cam = { z, x: Math.max(32, (box.width - size.w * z) / 2), y: Math.max(48, (box.height - size.h * z) / 2) }
+  applyCam()
+}
+function zoomAt(cx, cy, factor) {
+  const z = Math.min(2, Math.max(0.05, cam.z * factor))
+  cam = { z, x: cx - ((cx - cam.x) * z) / cam.z, y: cy - ((cy - cam.y) * z) / cam.z }
+  moved = true
+  applyCam()
+}
+function addArt(f) {
+  const el = document.createElement("div"), name = document.createElement("div"), frame = document.createElement("iframe"), shield = document.createElement("div")
+  el.className = "art"; name.className = "name"; shield.className = "shield"
+  el.append(name, frame, shield)
+  const a = { el, name, frame, h: f.h, v: "" }
+  frame.onload = () => {
+    const now = data.files.find((x) => x.path === f.path)
+    const doc = frame.contentDocument
+    if (!now || !doc?.body) return
+    const h = now.grow ? Math.min(8000, Math.max(now.h, doc.documentElement.scrollHeight)) : now.h
+    if (h !== a.h) { a.h = h; moved ? layout() : fit() }
+  }
+  name.onclick = () => show(f.path)
+  shield.ondblclick = () => commenting || show(f.path)
+  $("world").append(el)
+  arts.set(f.path, a)
+  return a
+}
+function update(next) {
+  const before = arts.size
+  data = next
+  const paths = new Set(data.files.map((f) => f.path))
+  for (const [p, a] of arts) if (!paths.has(p)) { a.el.remove(); arts.delete(p) }
+  for (const f of data.files) {
+    const a = arts.get(f.path) ?? addArt(f)
+    a.name.textContent = f.title
+    a.frame.title = f.title
+    if (a.v !== src(f)) { a.v = src(f); a.h = f.h; a.frame.src = a.v }
+  }
+  if (open && !paths.has(open)) open = null
+  $("empty").hidden = data.files.length > 0
+  $("implement").hidden = $("comment").hidden = !data.files.length || !linked
+  if (arts.size !== before && !moved) fit()
+  else { layout(); applyCam() }
+  render()
+}
+function render() {
+  $("tabs").replaceChildren(...[{ path: null, title: "Canvas" }, ...data.files].map((f) => {
+    const b = document.createElement("button")
+    b.role = "tab"; b.textContent = f.title; b.title = f.path ?? "All mockups"; b.ariaSelected = String(f.path === open)
+    b.onclick = () => show(f.path)
+    return b
+  }))
+  $("bar").hidden = !data.files.length
+  const f = data.files.find((x) => x.path === open)
+  $("board").hidden = $("zoom").hidden = !!f
+  $("zoom").hidden ||= !data.files.length
+  $("screen").hidden = $("widths").hidden = !f
+  if (!f) return void $("screen").replaceChildren()
+  let frame = $("screen").firstChild
+  if (frame?.dataset.path !== f.path) {
+    frame = document.createElement("iframe")
+    frame.dataset.path = f.path
+    $("screen").replaceChildren(frame)
+    setWidth(f.w <= 500 ? f.w : 0)
+  }
+  if (frame.dataset.v !== src(f)) {
+    const y = frame.contentWindow?.scrollY ?? 0
+    frame.onload = () => { frame.contentWindow.scrollTo(0, y); bindPicker(frame) }
+    frame.dataset.v = src(f)
+    frame.title = f.title
+    frame.src = src(f)
+  }
+}
+function setWidth(w) {
+  const frame = $("screen").firstChild
+  if (frame) frame.style.width = w ? w + "px" : "100%"
+  for (const b of $("widths").children) b.ariaPressed = String(+b.dataset.w === (w === 390 || w > 500 ? w : w ? 390 : 0))
+}
+function show(path) { closeNote(); open = path; render(); if (!path && !moved) fit() }
+
+// Comments: find the element under the pointer inside a mockup, outline it, and send it to the chat with a note.
+function setCommenting(on) {
+  commenting = on
+  document.body.classList.toggle("commenting", on)
+  $("comment").ariaPressed = String(on)
+  if (!on) closeNote()
+}
+function closeNote() { target = null; $("note").hidden = $("mark").hidden = true }
+function pick(frame, path, cx, cy) {
+  const box = frame.getBoundingClientRect(), k = box.width / frame.offsetWidth
+  const el = frame.contentDocument?.elementFromPoint((cx - box.left) / k, (cy - box.top) / k)
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  return { el, path, rect: { x: box.left + r.left * k, y: box.top + r.top * k, w: r.width * k, h: r.height * k } }
+}
+function outline(hit) {
+  $("mark").hidden = !hit
+  if (hit) Object.assign($("mark").style, { left: hit.rect.x + "px", top: hit.rect.y + "px", width: hit.rect.w + "px", height: hit.rect.h + "px" })
+}
+function selector(el) {
+  const parts = []
+  for (let e = el; e && e.localName !== "html" && parts.length < 5; e = e.parentElement) {
+    if (e.id) { parts.unshift("#" + CSS.escape(e.id)); break }
+    const same = e.parentElement ? [...e.parentElement.children].filter((s) => s.localName === e.localName) : []
+    const cls = [...e.classList].slice(0, 2).map((c) => "." + CSS.escape(c)).join("")
+    parts.unshift(e.localName + cls + (same.length > 1 ? `:nth-of-type(${same.indexOf(e) + 1})` : ""))
+  }
+  return parts.join(" > ")
+}
+function ask(hit, cx, cy) {
+  if (!hit) return
+  target = hit
+  outline(hit)
+  const label = (hit.el.innerText || hit.el.alt || hit.el.ariaLabel || "").trim().replace(/\s+/g, " ").slice(0, 60)
+  hit.label = label
+  $("note").querySelector("p").textContent = label ? `“${label}”` : `<${hit.el.localName}>`
+  $("note").hidden = false
+  $("note").style.left = Math.max(8, Math.min(cx + 8, innerWidth - 298)) + "px"
+  $("note").style.top = Math.max(48, Math.min(cy + 8, innerHeight - 170)) + "px"
+  $("note").querySelector("textarea").value = ""
+  $("note").querySelector("textarea").focus()
+}
+function bindPicker(frame) {
+  const doc = frame.contentDocument, at = (e) => { const b = frame.getBoundingClientRect(); return [b.left + e.clientX, b.top + e.clientY] }
+  doc.addEventListener("pointermove", (e) => commenting && !target && outline(pick(frame, open, ...at(e))), true)
+  doc.addEventListener("click", (e) => {
+    if (!commenting) return
+    e.preventDefault(); e.stopImmediatePropagation()
+    ask(pick(frame, open, ...at(e)), ...at(e))
+  }, true)
+  doc.addEventListener("keydown", keys)
+}
+const artAt = (e) => { const el = e.target.closest?.(".art"); return el && [...arts].find(([, a]) => a.el === el) }
+
+$("note").onsubmit = (e) => {
+  e.preventDefault()
+  const text = $("note").querySelector("textarea").value.trim()
+  if (!text || !target) return
+  post({ type: "comment", file: target.path, selector: selector(target.el), label: target.label, text })
+  closeNote()
+}
+$("note").onkeydown = (e) => {
+  e.stopPropagation()
+  if (e.key === "Escape") closeNote()
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("note").requestSubmit() }
+}
+$("cancel").onclick = closeNote
+$("comment").onclick = () => setCommenting(!commenting)
+$("implement").onclick = () => post({ type: "implement", file: open })
+for (const b of $("widths").children) b.onclick = () => setWidth(+b.dataset.w)
+const center = () => { const b = $("board").getBoundingClientRect(); return [b.width / 2, b.height / 2] }
+$("in").onclick = () => zoomAt(...center(), 1.25)
+$("out").onclick = () => zoomAt(...center(), 0.8)
+$("pct").onclick = () => { moved = false; fit() }
+
+const board = $("board")
+board.addEventListener("wheel", (e) => {
+  e.preventDefault()
+  closeNote()
+  const b = board.getBoundingClientRect()
+  if (e.ctrlKey || e.metaKey) return zoomAt(e.clientX - b.left, e.clientY - b.top, Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.008))
+  cam.x -= e.shiftKey ? e.deltaY : e.deltaX
+  cam.y -= e.shiftKey ? 0 : e.deltaY
+  moved = true
+  applyCam()
+}, { passive: false })
+let drag = null
+board.addEventListener("pointerdown", (e) => {
+  if (e.button > 1 || e.target.closest(".name")) return
+  if (commenting && e.button === 0) return
+  drag = { x: e.clientX - cam.x, y: e.clientY - cam.y }
+  board.setPointerCapture(e.pointerId)
+  board.classList.add("drag")
+})
+board.addEventListener("pointermove", (e) => {
+  if (drag) { cam.x = e.clientX - drag.x; cam.y = e.clientY - drag.y; moved = true; return applyCam() }
+  if (commenting && !target) { const a = artAt(e); outline(a ? pick(a[1].frame, a[0], e.clientX, e.clientY) : null) }
+})
+board.addEventListener("pointerup", () => { drag = null; board.classList.remove("drag") })
+board.addEventListener("click", (e) => {
+  const a = commenting && artAt(e)
+  if (a) ask(pick(a[1].frame, a[0], e.clientX, e.clientY), e.clientX, e.clientY)
+})
+function keys(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return
+  if (e.key === "Escape") commenting ? setCommenting(false) : show(null)
+  else if (e.key === "c" && !$("comment").hidden) setCommenting(!commenting)
+  else if (e.key === "0") { moved = false; fit() }
+}
+addEventListener("keydown", keys)
+addEventListener("resize", () => { closeNote(); if (!moved) fit() })
+const events = new EventSource("/events")
+events.onmessage = (e) => update(JSON.parse(e.data))
+// Sent once a Design tab shows this canvas: whether the chat is working, and which theme the app uses. In a plain
+// browser there is no tab, so there is no chat to send to and those buttons stay hidden.
+events.addEventListener("state", (e) => {
+  const { busy, dark } = JSON.parse(e.data)
+  $("busy").hidden = !busy
+  document.documentElement.style.colorScheme = dark ? "dark" : "light"
+  if (!linked) { linked = true; update(data) }
+})
+</script>

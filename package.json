@@ -1,0 +1,30 @@
+{
+  "name": "opencode-design",
+  "version": "0.3.0",
+  "description": "Design mockups in the OpenCode chat and see them live on a canvas beside it",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "design",
+    "mockup",
+    "prototype",
+    "ui"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "index.js",
+    "canvas.js",
+    "canvas.html",
+    "agent.md",
+    "gui"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KL0nLutiy/opencode-design.git"
+  }
+}
