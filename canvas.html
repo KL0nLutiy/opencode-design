@@ -27,7 +27,9 @@ iframe{display:block;border:0;background:#fff}
 .art iframe{box-shadow:0 1px 2px #0002,0 8px 32px #0002}
 .art .shield{position:absolute;inset:0}
 #screen{position:absolute;inset:0;display:flex;justify-content:center;overflow:auto}
-#screen iframe{height:100%;width:100%;flex:none}
+#screen .art{position:relative;height:100%;width:100%;flex:none}
+#screen iframe{height:100%;width:100%}
+body:not(.commenting) #screen .shield{display:none}
 #empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:6px;padding:24px;pointer-events:none}
 #empty b{font-size:17px}
 #empty span{color:var(--weak);max-width:360px}
@@ -86,8 +88,8 @@ const GAP = 120
 let data = { files: [], shared: 0 }, open = null, commenting = false, target = null, linked = false
 let cam = { x: 0, y: 0, z: 1 }, moved = false
 const arts = new Map() // path -> { el, frame, v, h }
-const post = (message) => fetch("/message", { method: "POST", body: JSON.stringify(message) })
-const src = (f) => `/mock/${f.path.split("/").map(encodeURIComponent).join("/")}?v=${f.v}-${data.shared}`
+const post = (message) => fetch("message", { method: "POST", body: JSON.stringify(message) })
+const src = (f) => `mock/${f.path.split("/").map(encodeURIComponent).join("/")}?v=${f.v}-${data.shared}`
 
 function applyCam() {
   $("world").style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.z})`
@@ -125,13 +127,6 @@ function addArt(f) {
   el.className = "art"; name.className = "name"; shield.className = "shield"
   el.append(name, frame, shield)
   const a = { el, name, frame, h: f.h, v: "" }
-  frame.onload = () => {
-    const now = data.files.find((x) => x.path === f.path)
-    const doc = frame.contentDocument
-    if (!now || !doc?.body) return
-    const h = now.grow ? Math.min(8000, Math.max(now.h, doc.documentElement.scrollHeight)) : now.h
-    if (h !== a.h) { a.h = h; moved ? layout() : fit() }
-  }
   name.onclick = () => show(f.path)
   shield.ondblclick = () => commenting || show(f.path)
   $("world").append(el)
@@ -169,24 +164,28 @@ function render() {
   $("zoom").hidden ||= !data.files.length
   $("screen").hidden = $("widths").hidden = !f
   if (!f) return void $("screen").replaceChildren()
-  let frame = $("screen").firstChild
-  if (frame?.dataset.path !== f.path) {
-    frame = document.createElement("iframe")
-    frame.dataset.path = f.path
-    $("screen").replaceChildren(frame)
+  let view = $("screen").firstChild
+  if (view?.dataset.path !== f.path) {
+    view = document.createElement("div")
+    const shield = document.createElement("div")
+    view.className = "art"; shield.className = "shield"
+    view.dataset.path = f.path
+    view.append(document.createElement("iframe"), shield)
+    $("screen").replaceChildren(view)
+    scroll = 0
     setWidth(f.w <= 500 ? f.w : 0)
   }
-  if (frame.dataset.v !== src(f)) {
-    const y = frame.contentWindow?.scrollY ?? 0
-    frame.onload = () => { frame.contentWindow.scrollTo(0, y); bindPicker(frame) }
-    frame.dataset.v = src(f)
+  if (view.dataset.v !== src(f)) {
+    const frame = view.firstChild, y = scroll
+    frame.onload = () => say(frame, { scrollTo: y })
+    view.dataset.v = src(f)
     frame.title = f.title
     frame.src = src(f)
   }
 }
 function setWidth(w) {
-  const frame = $("screen").firstChild
-  if (frame) frame.style.width = w ? w + "px" : "100%"
+  const view = $("screen").firstChild
+  if (view) view.style.width = w ? w + "px" : "100%"
   for (const b of $("widths").children) b.ariaPressed = String(+b.dataset.w === (w === 390 || w > 500 ? w : w ? 390 : 0))
 }
 function show(path) { closeNote(); open = path; render(); if (!path && !moved) fit() }
@@ -199,57 +198,77 @@ function setCommenting(on) {
   if (!on) closeNote()
 }
 function closeNote() { target = null; $("note").hidden = $("mark").hidden = true }
+// Mockups are isolated, so the canvas asks them by message which element is at a point. Their answers are only data.
+const say = (frame, message) => frame.contentWindow?.postMessage({ canvas: message }, "*")
+const picks = new Map()
+let picking = 0, scroll = 0
 function pick(frame, path, cx, cy) {
-  const box = frame.getBoundingClientRect(), k = box.width / frame.offsetWidth
-  const el = frame.contentDocument?.elementFromPoint((cx - box.left) / k, (cy - box.top) / k)
-  if (!el) return null
-  const r = el.getBoundingClientRect()
-  return { el, path, rect: { x: box.left + r.left * k, y: box.top + r.top * k, w: r.width * k, h: r.height * k } }
+  const id = ++picking, box = frame.getBoundingClientRect(), k = box.width / frame.offsetWidth
+  say(frame, { pick: { id, x: (cx - box.left) / k, y: (cy - box.top) / k } })
+  return new Promise((resolve) => {
+    picks.set(id, (m) => {
+      picks.delete(id)
+      const n = (v) => Number(v) || 0
+      resolve(m?.rect && { path, selector: String(m.selector), label: String(m.label).replace(/\s+/g, " ").slice(0, 60), tag: String(m.tag),
+        rect: { x: box.left + n(m.rect.x) * k, y: box.top + n(m.rect.y) * k, w: n(m.rect.w) * k, h: n(m.rect.h) * k } })
+    })
+    setTimeout(() => picks.get(id)?.(), 1000)
+  })
 }
+const artOf = (frame) => [...arts].find(([, a]) => a.frame === frame)
+addEventListener("message", (e) => {
+  const m = e.data?.mockup, frame = [...document.querySelectorAll("iframe")].find((f) => f.contentWindow === e.source)
+  if (!m || !frame) return
+  const [path, art] = artOf(frame) ?? []
+  if (m.picked) picks.get(m.picked)?.(m)
+  if (m.store) fetch("store", { method: "POST", body: JSON.stringify({ name: m.store, data: m.data }) })
+  if (!art && m.scroll !== undefined) scroll = Number(m.scroll) || 0
+  if (!art && m.key) shortcut(m.key)
+  const file = art && m.height && data.files.find((f) => f.path === path)
+  if (file) {
+    const h = file.grow ? Math.min(8000, Math.max(file.h, Number(m.height) || 0)) : file.h
+    if (h !== art.h) { art.h = h; moved ? layout() : fit() }
+  }
+})
 function outline(hit) {
   $("mark").hidden = !hit
   if (hit) Object.assign($("mark").style, { left: hit.rect.x + "px", top: hit.rect.y + "px", width: hit.rect.w + "px", height: hit.rect.h + "px" })
-}
-function selector(el) {
-  const parts = []
-  for (let e = el; e && e.localName !== "html" && parts.length < 5; e = e.parentElement) {
-    if (e.id) { parts.unshift("#" + CSS.escape(e.id)); break }
-    const same = e.parentElement ? [...e.parentElement.children].filter((s) => s.localName === e.localName) : []
-    const cls = [...e.classList].slice(0, 2).map((c) => "." + CSS.escape(c)).join("")
-    parts.unshift(e.localName + cls + (same.length > 1 ? `:nth-of-type(${same.indexOf(e) + 1})` : ""))
-  }
-  return parts.join(" > ")
 }
 function ask(hit, cx, cy) {
   if (!hit) return
   target = hit
   outline(hit)
-  const label = (hit.el.innerText || hit.el.alt || hit.el.ariaLabel || "").trim().replace(/\s+/g, " ").slice(0, 60)
-  hit.label = label
-  $("note").querySelector("p").textContent = label ? `“${label}”` : `<${hit.el.localName}>`
+  $("note").querySelector("p").textContent = hit.label ? `“${hit.label}”` : `<${hit.tag}>`
   $("note").hidden = false
   $("note").style.left = Math.max(8, Math.min(cx + 8, innerWidth - 298)) + "px"
   $("note").style.top = Math.max(48, Math.min(cy + 8, innerHeight - 170)) + "px"
   $("note").querySelector("textarea").value = ""
   $("note").querySelector("textarea").focus()
 }
-function bindPicker(frame) {
-  const doc = frame.contentDocument, at = (e) => { const b = frame.getBoundingClientRect(); return [b.left + e.clientX, b.top + e.clientY] }
-  doc.addEventListener("pointermove", (e) => commenting && !target && outline(pick(frame, open, ...at(e))), true)
-  doc.addEventListener("click", (e) => {
-    if (!commenting) return
-    e.preventDefault(); e.stopImmediatePropagation()
-    ask(pick(frame, open, ...at(e)), ...at(e))
-  }, true)
-  doc.addEventListener("keydown", keys)
+const mockAt = (e) => {
+  const el = e.target.closest?.(".art")
+  if (!el) return null
+  return el.parentElement === $("screen") ? [el.firstChild, open] : [el.querySelector("iframe"), [...arts].find(([, a]) => a.el === el)?.[0]]
 }
-const artAt = (e) => { const el = e.target.closest?.(".art"); return el && [...arts].find(([, a]) => a.el === el) }
+async function hover(e) {
+  if (!commenting || target) return
+  const at = mockAt(e), latest = picking + 1
+  const hit = at && (await pick(...at, e.clientX, e.clientY))
+  if (commenting && !target && (!at || picking === latest)) outline(hit)
+}
+async function choose(e) {
+  const at = commenting && mockAt(e)
+  if (at) ask(await pick(...at, e.clientX, e.clientY), e.clientX, e.clientY)
+}
+$("screen").addEventListener("pointermove", hover)
+$("screen").addEventListener("click", choose)
+$("screen").addEventListener("wheel", (e) => { closeNote(); say($("screen").firstChild.firstChild, { scrollBy: { x: e.deltaX, y: e.deltaY } }) }, { passive: true })
 
 $("note").onsubmit = (e) => {
   e.preventDefault()
   const text = $("note").querySelector("textarea").value.trim()
   if (!text || !target) return
-  post({ type: "comment", file: target.path, selector: selector(target.el), label: target.label, text })
+  post({ type: "comment", file: target.path, selector: target.selector, label: target.label, text })
   closeNote()
 }
 $("note").onkeydown = (e) => {
@@ -289,7 +308,7 @@ async function share(action, working) {
   const body = JSON.stringify({ action, mode: mode(), people: $("people").value })
   showShare(working)
   let result
-  try { result = await (await fetch("/share", { method: "POST", body })).json() }
+  try { result = await (await fetch("share", { method: "POST", body })).json() }
   catch { result = { error: "OpenCode couldn't be reached. Try again." } }
   if (result.error) return void showShare("", result.error)
   shared = result
@@ -340,23 +359,22 @@ board.addEventListener("pointerdown", (e) => {
 })
 board.addEventListener("pointermove", (e) => {
   if (drag) { cam.x = e.clientX - drag.x; cam.y = e.clientY - drag.y; moved = true; return applyCam() }
-  if (commenting && !target) { const a = artAt(e); outline(a ? pick(a[1].frame, a[0], e.clientX, e.clientY) : null) }
+  hover(e)
 })
 board.addEventListener("pointerup", () => { drag = null; board.classList.remove("drag") })
-board.addEventListener("click", (e) => {
-  const a = commenting && artAt(e)
-  if (a) ask(pick(a[1].frame, a[0], e.clientX, e.clientY), e.clientX, e.clientY)
-})
+board.addEventListener("click", choose)
+function shortcut(key) {
+  if (key === "Escape") !$("sharing").hidden ? toggleShare(false) : commenting ? setCommenting(false) : show(null)
+  else if (key === "c" && !$("comment").hidden) setCommenting(!commenting)
+  else if (key === "0") { moved = false; fit() }
+}
 function keys(e) {
-  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return
-  if (e.key === "Escape" && !$("sharing").hidden) toggleShare(false)
-  else if (e.key === "Escape") commenting ? setCommenting(false) : show(null)
-  else if (e.key === "c" && !$("comment").hidden) setCommenting(!commenting)
-  else if (e.key === "0") { moved = false; fit() }
+  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return
+  shortcut(e.key)
 }
 addEventListener("keydown", keys)
 addEventListener("resize", () => { closeNote(); if (!moved) fit() })
-const events = new EventSource("/events")
+const events = new EventSource("events")
 events.onmessage = (e) => update(JSON.parse(e.data))
 // Sent once a Design tab shows this canvas: whether the chat is working, and which theme the app uses. In a plain
 // browser there is no tab, so there is no chat to send to and those buttons stay hidden.

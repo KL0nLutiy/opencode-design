@@ -21,10 +21,10 @@ const DesignRpc = {
   id: "design",
   methods: {
     // Starts the canvas if needed and updates its state. The Design tab repeats this while it is visible, which also
-    // tells it the new port after OpenCode restarts.
+    // tells it the new address after OpenCode restarts.
     open: {
       input: object({ busy: { type: "boolean" }, dark: { type: "boolean" } }),
-      output: object({ port: { type: "number" } }),
+      output: object({ url: string }),
     },
   },
   events: {
@@ -55,9 +55,9 @@ export default {
           viewer: ctx.options?.viewer ?? VIEWER,
         })
         try {
-          const { port, setState } = await canvas
+          const { url, setState } = await canvas
           setState(state)
-          return { port }
+          return { url }
         } catch (error) {
           canvas = undefined
           throw error

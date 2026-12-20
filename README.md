@@ -11,7 +11,7 @@ You describe a screen, the model you already use in OpenCode writes it as HTML a
 You need OpenCode Desktop 2.6.3 or newer.
 
 ```sh
-opencode plugin add "github:KL0nLutiy/opencode-design#semver:>=0.4.0"
+opencode plugin add "github:KL0nLutiy/opencode-design#semver:>=0.5.1"
 ```
 
 Restart OpenCode Desktop and click **Enable** when it asks about the **Design** plugin. The plugin asks for two capabilities: showing the canvas (`embeds`) and switching the chat between Design and Build mode (`server-write`).
@@ -20,13 +20,13 @@ If you have no `opencode` v2 command, add the plugin to `~/.config/opencode/open
 
 ```jsonc
 {
-  "plugins": ["github:KL0nLutiy/opencode-design#semver:>=0.4.0"]
+  "plugins": ["github:KL0nLutiy/opencode-design#semver:>=0.5.1"]
 }
 ```
 
 ### Updates
 
-Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.5.0` instead.
+Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.5.1` instead.
 
 If you installed an earlier version without `#semver:`, remove it first with `opencode plugin remove github:KL0nLutiy/opencode-design`.
 
@@ -75,7 +75,18 @@ The viewer is the static page in [`docs/`](docs/index.html), published with GitH
 - Mockups are plain files in `.design/` in your project, one HTML file per screen. Commit them or add the folder to `.gitignore`, as you like.
 - In Design mode, OpenCode's file editing tools can only write to `.design/`, and shell commands and subagents are blocked.
 - The canvas is served by the plugin inside OpenCode, on `127.0.0.1` only. It starts when you first open the Design tab. It can read `.design/` and the project's own images and fonts, nothing else.
-- Mockups are web pages written by a model, and their scripts run inside the canvas.
+
+## Security
+
+Mockups are web pages with scripts, and they can come from a model or from someone else's project. So the canvas treats them as untrusted:
+
+- Each mockup runs in a sandbox without an origin. It can't reach the canvas, the chat, your files or sharing, and it can't connect to the internet, except to load fonts from Google Fonts.
+- The canvas only shows files that are really inside the project. If `.design` is a link to another folder, it is ignored.
+- The canvas address contains a secret, so other programs and users on the computer can't use it, and other sites can't show it in a frame.
+
+**Versions before 0.5.1 don't have these protections.** Update if you open projects from other people.
+
+To report a problem, open an issue without the details and ask for a private contact.
 
 ## Good to know
 
@@ -98,6 +109,7 @@ Clone the repository and add its path to `plugins`:
 | `index.js` | Server part: the Design mode and the call that opens the canvas |
 | `agent.md` | Instructions for Design mode |
 | `canvas.js`, `canvas.html` | The canvas server and page |
+| `mockup.js` | Runs in each isolated mockup, so you can comment on its elements |
 | `share.js` | Encrypts and shares the mockups |
 | `docs/index.html` | The page that opens shared designs |
 | `gui/` | The Design tab in OpenCode Desktop |

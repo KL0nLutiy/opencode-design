@@ -1,10 +1,12 @@
 import http from "node:http"
 import fs from "node:fs"
 import path from "node:path"
+import { randomBytes } from "node:crypto"
 import { createShares } from "./share.js"
 
 // Read once: a plugin update can remove this version's files while it is still running.
 const PAGE = fs.readFileSync(path.join(import.meta.dirname, "canvas.html"))
+const MOCKUP = fs.readFileSync(path.join(import.meta.dirname, "mockup.js"), "utf8")
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -58,6 +60,15 @@ function describe(file, stat) {
 export async function startCanvas(directory, { onMessage, storage, viewer }) {
   const root = fs.realpathSync(directory)
   const designs = path.join(root, ".design")
+  // The address contains a secret, so other programs and users on this computer can't use the canvas.
+  const base = `/${randomBytes(24).toString("hex")}`
+  // What mockups keep in localStorage and sessionStorage, until the canvas closes.
+  const stores = {}
+
+  // A project can come from anyone: if .design is a link to some other folder, nothing in there is shown.
+  const trusted = () => {
+    try { return fs.realpathSync(designs) === designs } catch { return false }
+  }
   const clients = new Set()
 
   // style.css and friends have no frame of their own: a change to one reloads every mockup.
@@ -80,13 +91,13 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
         } catch {}
       }
     }
-    walk(designs, 0)
+    if (trusted()) walk(designs, 0)
     files.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }))
     return JSON.stringify({ name: path.basename(root), shared, files })
   }
 
   function locate(url) {
-    if (url.startsWith("/mock/")) return resolveInside(designs, url.slice(6))
+    if (url.startsWith("/mock/")) return trusted() ? resolveInside(designs, url.slice(6)) : null
     if (url.startsWith("/project/") && PROJECT_TYPES.has(path.extname(url).toLowerCase())) return resolveInside(root, url.slice(9))
     return null
   }
@@ -107,27 +118,54 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
     for (const res of clients) res.write(`data: ${last}\n\n`)
   }, 500)
 
-  function send(res, type, body) {
-    res.writeHead(200, { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff" })
+  function send(res, type, body, policy = "sandbox; default-src 'none'", headers = {}) {
+    res.writeHead(200, {
+      "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+      "content-security-policy": policy, ...headers,
+    })
     res.end(body)
   }
-  function sendFile(res, file) {
+
+  // Mockups are web pages that may come from a model or another person. The sandbox takes away their origin, so they
+  // can't reach the canvas or read files, and the rest of the policy keeps them off the internet.
+  const mockupPolicy = (origin) =>
+    `sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${origin}; ` +
+    `style-src 'unsafe-inline' ${origin} https://fonts.googleapis.com; font-src data: ${origin} https://fonts.gstatic.com; ` +
+    `img-src data: blob: ${origin}; media-src data: blob: ${origin}; form-action 'none'; base-uri 'none'; frame-ancestors ${origin}`
+  // The page itself may only frame its own mockups, which also stops a mockup from leading its frame to another site.
+  const pagePolicy =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; " +
+    "form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+  function sendFile(res, file, origin) {
     fs.readFile(file, (error, body) => {
       if (error) return void res.writeHead(404).end()
-      send(res, TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream", body)
+      const ext = path.extname(file).toLowerCase()
+      const type = TYPES[ext] ?? "application/octet-stream"
+      if (ext !== ".html") {
+        // A page without an origin may only use a font if the server allows it.
+        const font = /^font\//.test(type) ? { "access-control-allow-origin": "*" } : {}
+        return send(res, type, body, undefined, font)
+      }
+      const html = body.toString("utf8")
+      const head = /<head\b[^>]*>/i.exec(html) ?? /<html\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html)
+      const at = head ? head.index + head[0].length : 0
+      const saved = JSON.stringify(stores).replaceAll("<", "\\u003c")
+      const script = `<script>${MOCKUP.replace("(SAVED)", () => `(${saved})`)}</script>`
+      send(res, type, html.slice(0, at) + script + html.slice(at), mockupPolicy(origin))
     })
   }
 
-  // Only the canvas itself may write to the chat box or share, not other sites open in a browser.
-  function receive(req, res, origin) {
-    if (!["/message", "/share"].includes(req.url) || req.headers.origin !== origin) return void res.writeHead(403).end()
+  // Only the canvas itself may write to the chat box or share: not its mockups, nor other sites open in a browser.
+  function receive(req, res, url, origin) {
+    if (!["/message", "/share", "/store"].includes(url) || req.headers.origin !== origin) return void res.writeHead(403).end()
     let body = ""
     req.on("data", (chunk) => {
       body += chunk
-      if (body.length > 20_000) req.destroy()
+      if (body.length > 200_000) req.destroy()
     })
     req.on("end", async () => {
-      if (req.url === "/share") {
+      if (url === "/share") {
         let result
         try {
           const { action, mode, people } = JSON.parse(body)
@@ -139,8 +177,17 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
         return send(res, TYPES[".json"], JSON.stringify(result))
       }
       try {
+        if (url === "/store") {
+          const { name, data } = JSON.parse(body)
+          if (name === "localStorage" || name === "sessionStorage") stores[name] = data
+          return void res.writeHead(204).end()
+        }
         const { type, file, selector, label, text } = JSON.parse(body)
-        onMessage({ type: String(type), file: String(file ?? ""), selector: String(selector ?? ""), label: String(label ?? ""), text: String(text ?? "") })
+        // Selector and label come from the mockup. One short line each, so they can't pass for part of the request.
+        const line = (value, max) => String(value ?? "").replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, max)
+        const isLink = (value) => [viewer, "https://github.com/"].some((start) => String(value).startsWith(start))
+        if ((type === "copy" || type === "browse") && !isLink(text)) return void res.writeHead(400).end()
+        onMessage({ type: String(type), file: line(file, 200), selector: line(selector, 300), label: line(label, 60), text: String(text ?? "").slice(0, 5000) })
         res.writeHead(204).end()
       } catch {
         res.writeHead(400).end()
@@ -150,13 +197,16 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
 
   const server = http.createServer((req, res) => {
     const { port } = server.address()
+    const origin = `http://127.0.0.1:${port}`
     // Refuse other host names, so a web page can't reach this server by DNS rebinding.
     if (req.headers.host !== `127.0.0.1:${port}`) return void res.writeHead(403).end()
-    if (req.method === "POST") return receive(req, res, `http://127.0.0.1:${port}`)
-    if (req.method !== "GET") return void res.writeHead(405).end()
     let url
-    try { url = decodeURIComponent(new URL(req.url, "http://x").pathname) } catch { return void res.writeHead(400).end() }
-    if (url === "/") return send(res, TYPES[".html"], PAGE)
+    try { url = decodeURIComponent(new URL(req.url, origin).pathname) } catch { return void res.writeHead(400).end() }
+    if (!url.startsWith(`${base}/`)) return void res.writeHead(404).end()
+    url = url.slice(base.length)
+    if (req.method === "POST") return receive(req, res, url, origin)
+    if (req.method !== "GET") return void res.writeHead(405).end()
+    if (url === "/") return send(res, TYPES[".html"], PAGE, pagePolicy)
     if (url === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" })
       res.write(`data: ${scan()}\n\n`)
@@ -165,12 +215,12 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
       return void req.on("close", () => clients.delete(res))
     }
     const file = locate(url)
-    if (file) return sendFile(res, file)
+    if (file) return sendFile(res, file, origin)
     res.writeHead(404).end()
   })
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
   return {
-    port: server.address().port,
+    url: `http://127.0.0.1:${server.address().port}${base}/`,
     /** Tells the open canvases whether the chat is working and which theme the app uses. */
     setState(next) {
       if (state === (state = JSON.stringify(next))) return

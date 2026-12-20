@@ -4,7 +4,7 @@ import ui from "@opencode/ui"
 const AGENT = "design"
 const CODE_AGENT = "build"
 
-type Canvas = { embed?: string; port?: number; error?: string }
+type Canvas = { embed?: string; url?: string; error?: string }
 
 export default plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout")
@@ -25,34 +25,33 @@ export default plugin.defineWindow((ctx) => {
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
   // The plugin's server part serves the canvas: it starts on the first call, and later calls keep its state up to date.
-  // A different port means OpenCode's server has restarted, so the page has to move.
+  // A different address means OpenCode's server has restarted, so the page has to move.
   let calling = false
   let sent = ""
   async function call(dir: string) {
     if (calling) return
     calling = true
-    const { embed, port } = canvases.get(dir) ?? {}
+    const { embed, url } = canvases.get(dir) ?? {}
     try {
       if (!Embeds.Available()) throw new Error("This build of OpenCode Desktop can't show web pages.")
       const state = { busy: Sessions.List({ directory: dir }).some((s) => s.busy && s.agent === AGENT), dark }
       const res = await Server.RpcAsync("design", "open", state, { directory: dir })
       if (!res.ok) throw new Error(res.error ?? "The plugin's server part isn't running. Restart OpenCode and try again.")
       sent = JSON.stringify([dir, state])
-      const next = res.json.output.port
-      if (next === port) return
-      const url = `http://127.0.0.1:${next}/`
+      const next = res.json.output.url
+      if (next === url) return
       if (embed) {
-        canvases.set(dir, { embed, port: next })
-        Embeds.Navigate(embed, url)
+        canvases.set(dir, { embed, url: next })
+        Embeds.Navigate(embed, next)
         return
       }
       // Show an empty view first and load the canvas a moment later. When a page starts drawing before Desktop shows its
       // view, as in a tab restored at startup, Desktop can stay on the first picture for good (seen with 2.6.3).
       const view = await Embeds.CreateAsync({ url: "about:blank", title: "Design", backgroundColor: "bg-base" })
-      canvases.set(dir, { embed: view, port: next })
+      canvases.set(dir, { embed: view, url: next })
       changed.Fire()
       await task.wait(0.7)
-      Embeds.Navigate(view, url)
+      Embeds.Navigate(view, next)
     } catch (e) {
       // Keep an open canvas through a short outage: the next call finds the server again.
       if (!embed) canvases.set(dir, { error: message(e) })
