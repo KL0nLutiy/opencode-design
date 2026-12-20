@@ -1,6 +1,6 @@
 id = "design"
 name = "Design"
-version = "0.4.0"
+version = "0.5.0"
 contract = "1.20"
 entry = "init.ts"
 description = "Design mockups in the chat and see them live on a canvas beside it"

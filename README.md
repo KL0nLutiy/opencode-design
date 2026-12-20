@@ -26,15 +26,21 @@ If you have no `opencode` v2 command, add the plugin to `~/.config/opencode/open
 
 ### Updates
 
-Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.4.0` instead.
+Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.5.0` instead.
 
 If you installed an earlier version without `#semver:`, remove it first with `opencode plugin remove github:KL0nLutiy/opencode-design`.
 
 ## Use
 
-1. Open a session in your project.
-2. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> on macOS), or type `/design`. The chat switches to **Design** mode.
-3. Describe what you want, for example: *"Redesign the home screen of this app for a TV remote. Give me two different directions."*
+Type `/design` and what you want in the chat:
+
+```
+/design Redesign the home screen of this app for a TV remote. Give me two different directions.
+```
+
+The canvas opens, the chat switches to **Design** mode and the model shown in the chat box starts working. After that, keep chatting as usual.
+
+`/design` on its own, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> on macOS), opens and closes the canvas.
 
 On the canvas you can:
 
