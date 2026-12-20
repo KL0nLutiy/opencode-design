@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { startCanvas } from "./canvas.js"
+import { findBrowser, look } from "./look.js"
 
 const SYSTEM = fs.readFileSync(path.join(import.meta.dirname, "agent.md"), "utf8")
 
@@ -35,6 +36,17 @@ const DesignRpc = {
   },
 }
 
+const LOOK_INPUT = {
+  type: "object",
+  properties: {
+    file: { type: "string", description: "Mockup, for example home.html" },
+    width: { type: "integer", minimum: 320, maximum: 3840, description: "Screen width in px, if not the mockup's own" },
+    selector: { type: "string", description: "CSS selector, for a closer picture of one element" },
+  },
+  required: ["file"],
+  additionalProperties: false,
+}
+
 export default {
   id: "design",
   async setup(ctx) {
@@ -47,24 +59,56 @@ export default {
       })
     })
 
-    // Starts with the first Design tab for this folder, so projects that don't use it pay nothing.
+    // Starts with the first Design tab or look in this folder, so projects that don't use it pay nothing.
     const { directory } = ctx.location
     let canvas
-    const rpc = await ctx.rpc.register(DesignRpc, {
+    let rpc
+    const start = async () => {
+      canvas ??= startCanvas(directory, {
+        onMessage: (message) => void rpc.events.emit("message", { directory, ...message }),
+        storage: ctx.storage,
+        viewer: ctx.options?.viewer ?? VIEWER,
+      })
+      try {
+        return await canvas
+      } catch (error) {
+        canvas = undefined
+        throw error
+      }
+    }
+
+    await ctx.tool.transform((tools) => {
+      tools.add({
+        name: "design_look",
+        description: "Shows you a mockup from .design/ the way the user sees it: returns a picture and a list of likely mistakes (cut-off or overlapping text, missing images, poor contrast).",
+        input: LOOK_INPUT,
+        options: { codemode: false },
+        async execute({ file, width, selector }, { signal }) {
+          const mockup = (await start()).mockup(String(file).replace(/^(?:\.\/)?(?:\.design\/)?/, ""))
+          const browser = findBrowser()
+          if (!browser)
+            return { content: `No Chrome, Chromium, Edge or Brave was found, so there is no picture. Open ${mockup.url} with your own browser tool, if you have one, and take a screenshot there.` }
+          const shot = await look({ url: mockup.url, width: width ?? mockup.w, height: width ? 900 : mockup.h, selector, signal, browser })
+          const size = `${width ?? mockup.w}x${shot.height}`
+          const report = [
+            `${mockup.path}${selector ? `, ${selector}` : ""} at ${size}${shot.cut ? " (the picture stops at 5000px)" : ""}.`,
+            shot.problems.length ? `Likely mistakes, measured in the page:\n${shot.problems.map((p) => `- ${p}`).join("\n")}` : "No mistakes were measured. Now judge the composition, the type and the drawing yourself.",
+          ].join("\n")
+          return {
+            content: [
+              { type: "text", text: report },
+              { type: "file", uri: `data:image/png;base64,${shot.png}`, mime: "image/png", name: mockup.path.replace(/\.html$/, ".png") },
+            ],
+          }
+        },
+      })
+    })
+
+    rpc = await ctx.rpc.register(DesignRpc, {
       open: async (state) => {
-        canvas ??= startCanvas(directory, {
-          onMessage: (message) => void rpc.events.emit("message", { directory, ...message }),
-          storage: ctx.storage,
-          viewer: ctx.options?.viewer ?? VIEWER,
-        })
-        try {
-          const { url, setState } = await canvas
-          setState(state)
-          return { url }
-        } catch (error) {
-          canvas = undefined
-          throw error
-        }
+        const { url, setState } = await start()
+        setState(state)
+        return { url }
       },
     })
     return async () => (await canvas?.catch(() => undefined))?.close()

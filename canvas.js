@@ -9,6 +9,8 @@ import { createShares } from "./share.js"
 const PAGE = fs.readFileSync(path.join(import.meta.dirname, "canvas.html"))
 const MOCKUP = fs.readFileSync(path.join(import.meta.dirname, "mockup.js"), "utf8")
 
+const FONTS = path.join(import.meta.dirname, "fonts")
+
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -63,6 +65,8 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
   const designs = path.join(root, ".design")
   // The address contains a secret, so other programs and users on this computer can't use the canvas.
   const base = `/${randomBytes(24).toString("hex")}`
+  // A second address that can only show mockups. It's the one a browser outside the canvas gets.
+  const viewOnly = `/${randomBytes(24).toString("hex")}`
   // What mockups keep in localStorage and sessionStorage, until the canvas closes.
   const stores = {}
 
@@ -100,6 +104,7 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
   const project = (file) => (PROJECT_TYPES.has(path.extname(file).toLowerCase()) ? resolveInside(root, file) : null)
   // .design/.project holds images that came with a design shared by someone else, whose project isn't here.
   function locate(url) {
+    if (url.startsWith("/fonts/")) return resolveInside(FONTS, url.slice(7))
     if (url.startsWith("/mock/")) return trusted() ? resolveInside(designs, url.slice(6)) : null
     if (url.startsWith("/project/")) return project(url.slice(9)) ?? (trusted() && PROJECT_TYPES.has(path.extname(url).toLowerCase()) ? resolveInside(designs, `.project/${url.slice(9)}`) : null)
     return null
@@ -146,7 +151,10 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; " +
     "form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 
-  function sendFile(res, file, origin) {
+  // Mockups write /project/… and /fonts/…, but everything here sits behind a secret in the address.
+  const addPrefix = (text, prefix) => text.replace(/(["'`(=,\s])\/(project|fonts)\//g, `$1${prefix}/$2/`)
+
+  function sendFile(res, file, origin, prefix) {
     fs.readFile(file, (error, body) => {
       if (error) return void res.writeHead(404).end()
       const ext = path.extname(file).toLowerCase()
@@ -154,9 +162,9 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
       if (ext !== ".html") {
         // A page without an origin may only use a font if the server allows it.
         const font = /^font\//.test(type) ? { "access-control-allow-origin": "*" } : {}
-        return send(res, type, body, undefined, font)
+        return send(res, type, ext === ".css" || ext === ".js" ? addPrefix(body.toString("utf8"), prefix) : body, undefined, font)
       }
-      const html = body.toString("utf8")
+      const html = addPrefix(body.toString("utf8"), prefix)
       const head = /<head\b[^>]*>/i.exec(html) ?? /<html\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html)
       const at = head ? head.index + head[0].length : 0
       const saved = JSON.stringify(stores).replaceAll("<", "\\u003c")
@@ -212,6 +220,10 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
     if (req.headers.host !== `127.0.0.1:${port}`) return void res.writeHead(403).end()
     let url
     try { url = decodeURIComponent(new URL(req.url, origin).pathname) } catch { return void res.writeHead(400).end() }
+    if (url.startsWith(`${viewOnly}/`) && req.method === "GET") {
+      const file = locate(url.slice(viewOnly.length))
+      return file ? sendFile(res, file, origin, viewOnly) : void res.writeHead(404).end()
+    }
     if (!url.startsWith(`${base}/`)) return void res.writeHead(404).end()
     url = url.slice(base.length)
     if (req.method === "POST") return receive(req, res, url, origin)
@@ -225,12 +237,19 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
       return void req.on("close", () => clients.delete(res))
     }
     const file = locate(url)
-    if (file) return sendFile(res, file, origin)
+    if (file) return sendFile(res, file, origin, base)
     res.writeHead(404).end()
   })
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))
   return {
     url: `http://127.0.0.1:${server.address().port}${base}/`,
+    /** One mockup's address and frame, for looking at it outside the canvas. */
+    mockup(file) {
+      const found = JSON.parse(scan()).files
+      const hit = found.find((f) => f.path === file)
+      if (!hit) throw new Error(`There is no .design/${file}. ${found.length ? `Mockups: ${found.map((f) => f.path).join(", ")}` : "There are no mockups yet."}`)
+      return { ...hit, url: `http://127.0.0.1:${server.address().port}${viewOnly}/mock/${file.split("/").map(encodeURIComponent).join("/")}` }
+    },
     /** Tells the open canvases whether the chat is working and which theme the app uses. */
     setState(next) {
       if (state === (state = JSON.stringify(next))) return

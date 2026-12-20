@@ -42,6 +42,10 @@ The canvas opens, the chat switches to **Design** mode and the model shown in th
 
 `/design` on its own, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> on macOS), opens and closes the canvas.
 
+Before it finishes, the model looks at its own mockups and corrects them. For that, the plugin draws each one in an invisible Chrome, Chromium, Edge or Brave with an empty profile and gives the model the picture, plus a list of measured mistakes: cut-off or overlapping text, missing images, poor contrast, tiny text. This works best with a model that can see images; any other model still gets the list. If your browser is somewhere unusual, set `OPENCODE_DESIGN_BROWSER` to its path.
+
+Ten open typefaces are built in, so mockups look the same offline and when shared: Inter, Manrope, Space Grotesk, Bricolage Grotesque, Archivo, Fraunces, Newsreader, Playfair Display, Instrument Serif and JetBrains Mono. To use one in your app, install it from [Fontsource](https://fontsource.org).
+
 On the canvas you can:
 
 - **Move and zoom:** scroll or drag to move, <kbd>Ctrl</kbd>+scroll to zoom, <kbd>0</kbd> to fit everything.
