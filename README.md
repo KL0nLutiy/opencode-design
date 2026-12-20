@@ -26,7 +26,7 @@ If you have no `opencode` v2 command, add the plugin to `~/.config/opencode/open
 
 ### Updates
 
-Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.5.1` instead.
+Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.6.0` instead.
 
 If you installed an earlier version without `#semver:`, remove it first with `opencode plugin remove github:KL0nLutiy/opencode-design`.
 
@@ -51,7 +51,7 @@ On the canvas you can:
 
 ## Share
 
-Click **Share** on the canvas and choose who can view:
+Click **Share** on the canvas. Under **View**, choose who can look at the design:
 
 - **Anyone with the link** opens the mockups in a normal browser, without an account.
 - **Only these GitHub accounts**: GitHub emails each person an invitation to a private repository that holds the link. They accept it, sign in to GitHub and open the design from there.
@@ -68,12 +68,30 @@ What to know about privacy:
 - **Stop sharing** leaves the private repository empty and private. You can delete it on GitHub.
 - Shared mockups run in a sandbox in the viewer and can't send data anywhere. Images from other websites don't load there.
 
+### Edit together
+
+Under **Edit together**, type the GitHub usernames of the people who may change the design, click **Invite** and send them the link. Each of them:
+
+1. Installs this plugin, and `gh` signed in to the invited account.
+2. Opens an empty folder in OpenCode and presses <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd>.
+3. Pastes the link under **Share → Edit together** and clicks **Open**. This also accepts the GitHub invitation.
+
+Everyone works on their own copy, in their own chat and with their own model. **Send changes** gives your version to the others, and **Get latest** brings theirs to you. It isn't live: nothing moves until someone clicks. If two people changed the same file, you keep yours and get theirs next to it, for example `home-from-anna.html`.
+
+- The mockups, and the images of your project that they show, are stored in a private repository in the owner's GitHub account. Unlike view links, they are **not encrypted**, so GitHub could read them. Nothing else from your project is sent.
+- People who can only view never get access to this repository, so they can't change anything, with or without the plugin.
+- Only plain web, image and font files are accepted from others. Links, scripts to run and hidden files are ignored, and nothing is written outside `.design/`.
+- Editing doesn't update a view link by itself. Use **Update** under **View** for that.
+- **Stop editing together** removes everyone's access. They keep the copies they have, and the private repository stays in your account until you delete it.
+
+### The viewer
+
 The viewer is the static page in [`docs/`](docs/index.html), published with GitHub Pages. To host your own, set the plugin's `viewer` option to its address.
 
 ## How it works
 
 - Mockups are plain files in `.design/` in your project, one HTML file per screen. Commit them or add the folder to `.gitignore`, as you like.
-- In Design mode, OpenCode's file editing tools can only write to `.design/`, and shell commands and subagents are blocked.
+- In Design mode, OpenCode's file editing tools can only write to `.design/`, and shell commands and subagents are blocked. Opening web pages or files outside the project asks you first.
 - The canvas is served by the plugin inside OpenCode, on `127.0.0.1` only. It starts when you first open the Design tab. It can read `.design/` and the project's own images and fonts, nothing else.
 
 ## Security
@@ -110,7 +128,9 @@ Clone the repository and add its path to `plugins`:
 | `agent.md` | Instructions for Design mode |
 | `canvas.js`, `canvas.html` | The canvas server and page |
 | `mockup.js` | Runs in each isolated mockup, so you can comment on its elements |
-| `share.js` | Encrypts and shares the mockups |
+| `share.js` | Encrypts and shares the mockups for viewing |
+| `edit.js` | Exchanges mockups between people who edit together |
+| `github.js` | Calls GitHub through `gh` |
 | `docs/index.html` | The page that opens shared designs |
 | `gui/` | The Design tab in OpenCode Desktop |
 

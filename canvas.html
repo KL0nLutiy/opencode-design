@@ -44,13 +44,18 @@ body:not(.commenting) #screen .shield{display:none}
 #note textarea{width:100%;height:66px;resize:vertical;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 #note div{display:flex;justify-content:flex-end;gap:4px;margin-top:8px}
 #sharing{position:fixed;right:8px;top:46px;z-index:6;width:340px;max-width:calc(100vw - 16px);padding:14px;background:var(--bar);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 32px #0004}
-#sharing p{margin:10px 0 0;color:var(--weak)}
+#sharing p{margin:10px 0 0;color:var(--weak);overflow-wrap:anywhere}
+#kinds{display:flex;gap:2px}
 #sharing fieldset{margin:10px 0 0;padding:0;border:0}
 #sharing legend{position:absolute;clip-path:inset(50%)}
-#sharing label{display:flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}
-#sharing #people,#sharing #url{width:100%;margin-top:6px;height:30px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:0 8px}
-#sharing div{display:flex;justify-content:flex-end;gap:4px;margin-top:12px}
-#sharing #stop{margin-right:auto;color:#e5484d}
+#viewing label{display:flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}
+#editing label{display:block;margin-top:12px}
+#sharing input:not([type=radio]){display:block;width:100%;margin-top:6px;height:30px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:0 8px}
+.actions{display:flex;justify-content:flex-end;gap:4px;margin-top:12px}
+#exchange{justify-content:flex-start}
+#exchange button{border:1px solid var(--line)}
+#join{margin-top:14px;border-top:1px solid var(--line)}
+#sharing .stop{margin-right:auto;color:#e5484d}
 #sharing button:disabled{opacity:.5;cursor:default}
 .commenting #board,.commenting .shield{cursor:crosshair}
 </style>
@@ -70,16 +75,25 @@ body:not(.commenting) #screen .shield{display:none}
 </main>
 <div id="mark" hidden></div>
 <section id="sharing" aria-label="Share" hidden>
-  <b></b>
-  <fieldset>
-    <legend>Who can view</legend>
-    <label><input type="radio" name="mode" value="link" checked> Anyone with the link</label>
-    <label><input type="radio" name="mode" value="people"> Only these GitHub accounts</label>
-    <input id="people" placeholder="Usernames, separated by spaces" aria-label="GitHub usernames" spellcheck="false" autocapitalize="off" hidden>
-  </fieldset>
-  <p role="status"></p>
-  <input id="url" readonly aria-label="Share link" hidden>
-  <div><button id="stop" hidden>Stop sharing</button><button id="browse" hidden>Open</button><button id="publish" hidden></button><button id="copy" class="primary" hidden>Copy link</button></div>
+  <div id="kinds" role="tablist"><button id="toView" role="tab" aria-selected="true" aria-controls="viewing">View</button><button id="toEdit" role="tab" aria-selected="false" aria-controls="editing">Edit together</button></div>
+  <div id="viewing" role="tabpanel">
+    <fieldset>
+      <legend>Who can view</legend>
+      <label><input type="radio" name="mode" value="link" checked> Anyone with the link</label>
+      <label><input type="radio" name="mode" value="people"> Only these GitHub accounts</label>
+      <input id="people" placeholder="Usernames, separated by spaces" aria-label="GitHub usernames" spellcheck="false" autocapitalize="off" hidden>
+    </fieldset>
+    <p id="about" role="status"></p>
+    <input id="url" readonly aria-label="Share link" hidden>
+    <div class="actions"><button id="stop" class="stop" hidden>Stop sharing</button><button id="browse" hidden>Open</button><button id="publish" hidden></button><button id="copy" class="primary" hidden>Copy link</button></div>
+  </div>
+  <div id="editing" role="tabpanel" hidden>
+    <p id="editAbout" role="status"></p>
+    <div id="exchange" class="actions"><button id="get">Get latest</button><button id="send">Send changes</button></div>
+    <label id="editorsRow">Who can edit<input id="editors" placeholder="GitHub usernames, separated by spaces" spellcheck="false" autocapitalize="off"></label>
+    <div class="actions"><button id="leave" class="stop"></button><button id="copyEdit">Copy link</button><button id="invite" class="primary"></button></div>
+    <form id="join"><label>Or open a design you were invited to edit<input id="joinUrl" placeholder="https://github.com/…/shared-design-edit-…" spellcheck="false" autocapitalize="off"></label><div class="actions"><button>Open</button></div></form>
+  </div>
 </section>
 <form id="note" hidden><p></p><textarea placeholder="What should change here?" aria-label="Comment"></textarea><div><button type="button" id="cancel">Cancel</button><button class="primary">Add to chat</button></div></form>
 <script>
@@ -146,7 +160,8 @@ function update(next) {
   }
   if (open && !paths.has(open)) open = null
   $("empty").hidden = data.files.length > 0
-  $("implement").hidden = $("comment").hidden = $("share").hidden = !data.files.length || !linked
+  $("implement").hidden = $("comment").hidden = !data.files.length || !linked
+  $("share").hidden = !linked
   if (arts.size !== before && !moved) fit()
   else { layout(); applyCam() }
   render()
@@ -158,7 +173,7 @@ function render() {
     b.onclick = () => show(f.path)
     return b
   }))
-  $("bar").hidden = !data.files.length
+  $("bar").hidden = !data.files.length && !linked
   const f = data.files.find((x) => x.path === open)
   $("board").hidden = $("zoom").hidden = !!f
   $("zoom").hidden ||= !data.files.length
@@ -287,9 +302,8 @@ function showShare(working, error) {
   const people = mode() === "people"
   const edited = shared.shared && (mode() !== shared.mode || (people && names($("people").value) !== names(shared.people.join(" "))))
   const current = shared.shared && !edited
-  $("sharing").querySelector("b").textContent = shared.shared ? "This design is shared" : "Share this design"
   $("people").hidden = !people
-  $("sharing").querySelector("p").textContent = working || error || (edited
+  $("about").textContent = working || error || (edited
     ? people ? "Update to apply this. GitHub emails new people an invitation, and anyone no longer listed loses access."
       : "Update to let anyone with the new link view the mockups. The people you invited lose their old link."
     : current && shared.changed ? "The mockups have changed since you shared them. People see the new version a few minutes after you update."
@@ -302,7 +316,7 @@ function showShare(working, error) {
   $("publish").hidden = current && !shared.changed
   $("publish").textContent = shared.shared ? "Update" : people ? "Invite" : "Create link"
   $("publish").classList.toggle("primary", !current)
-  for (const el of $("sharing").querySelectorAll("button, input")) el.disabled = !!working
+  for (const el of $("viewing").querySelectorAll("button, input")) el.disabled = !!working
 }
 async function share(action, working) {
   const body = JSON.stringify({ action, mode: mode(), people: $("people").value })
@@ -321,7 +335,60 @@ async function share(action, working) {
   return result
 }
 const copy = () => post({ type: "copy", text: shared.url })
-function toggleShare(on) { closeNote(); $("sharing").hidden = !on; $("share").ariaExpanded = String(on); if (on) share("status", "One moment…") }
+function toggleShare(on) { closeNote(); $("sharing").hidden = !on; $("share").ariaExpanded = String(on); if (on) refreshShare() }
+const refreshShare = () => ($("editing").hidden ? share("status", "One moment…") : edit("status", "Checking GitHub…"))
+
+// Editing together: each person works on their own copy and exchanges it through a private repository.
+let team = { role: "none" }
+function showEdit(working, error) {
+  const { role, people = [], waiting, mine, note } = team, owner = role === "owner"
+  const edited = names($("editors").value) !== names(people.join(" "))
+  const changes = mine === 1 ? "1 file" : `${mine} files`
+  $("editAbout").textContent = working || error || note || (role === "none"
+    ? "The people you invite change this design in their own OpenCode, with this plugin. The mockups are stored in a private repository in your GitHub account, where GitHub could read them."
+    : waiting && mine ? `There is a newer version, and you have changed ${changes}. Get the latest first.`
+    : waiting ? "Someone has sent changes."
+    : mine ? `You have changed ${changes} since the last exchange.`
+    : "You and the others have the same version.")
+  $("exchange").hidden = $("copyEdit").hidden = $("leave").hidden = role === "none"
+  $("editorsRow").hidden = role === "editor"
+  $("join").hidden = role !== "none"
+  $("invite").hidden = role === "editor" || (owner && !edited)
+  $("invite").textContent = owner ? "Update" : "Invite"
+  $("copyEdit").hidden ||= role === "editor"
+  $("leave").textContent = owner ? "Stop editing together" : "Disconnect"
+  $("get").classList.toggle("primary", !!waiting)
+  $("send").classList.toggle("primary", !!mine && !waiting)
+  for (const el of $("editing").querySelectorAll("button, input")) el.disabled = !!working
+}
+async function edit(action, working) {
+  team.note = ""
+  const body = JSON.stringify({ action, people: $("editors").value, link: $("joinUrl").value })
+  showEdit(working)
+  let result
+  try { result = await (await fetch("edit", { method: "POST", body })).json() }
+  catch { result = { error: "OpenCode couldn't be reached. Try again." } }
+  if (result.error) return void showEdit("", result.error)
+  team = result
+  $("editors").value = (team.people ?? []).join(" ")
+  showEdit()
+  return result
+}
+function tab(editing) {
+  $("editing").hidden = !editing; $("viewing").hidden = editing
+  $("toEdit").ariaSelected = String(editing); $("toView").ariaSelected = String(!editing)
+  refreshShare()
+}
+$("toView").onclick = () => tab(false)
+$("toEdit").onclick = () => tab(true)
+$("get").onclick = () => edit("get", "Getting the latest version…")
+$("send").onclick = () => edit("send", "Sending your changes…")
+$("invite").onclick = async () => { const fresh = team.role === "none"; if ((await edit("invite", "Uploading and inviting…")) && fresh) post({ type: "copy", text: team.url }) }
+$("leave").onclick = () => edit("stop", "One moment…")
+$("copyEdit").onclick = () => post({ type: "copy", text: team.url })
+$("editors").oninput = () => { team.note = ""; showEdit() }
+$("join").onsubmit = (e) => { e.preventDefault(); edit("open", "Opening the design…") }
+$("editing").onkeydown = (e) => { if (e.key === "Escape") return toggleShare(false); e.stopPropagation(); if (e.key === "Enter" && e.target === $("editors") && !$("invite").hidden) $("invite").click() }
 $("share").onclick = () => toggleShare($("sharing").hidden)
 $("publish").onclick = async () => { const url = shared.url; if ((await share("publish", "Encrypting and uploading…")) && shared.url !== url) copy() }
 $("stop").onclick = () => share("stop", "Removing the design…")

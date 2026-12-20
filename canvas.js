@@ -2,6 +2,7 @@ import http from "node:http"
 import fs from "node:fs"
 import path from "node:path"
 import { randomBytes } from "node:crypto"
+import { createEditing } from "./edit.js"
 import { createShares } from "./share.js"
 
 // Read once: a plugin update can remove this version's files while it is still running.
@@ -96,9 +97,11 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
     return JSON.stringify({ name: path.basename(root), shared, files })
   }
 
+  const project = (file) => (PROJECT_TYPES.has(path.extname(file).toLowerCase()) ? resolveInside(root, file) : null)
+  // .design/.project holds images that came with a design shared by someone else, whose project isn't here.
   function locate(url) {
     if (url.startsWith("/mock/")) return trusted() ? resolveInside(designs, url.slice(6)) : null
-    if (url.startsWith("/project/") && PROJECT_TYPES.has(path.extname(url).toLowerCase())) return resolveInside(root, url.slice(9))
+    if (url.startsWith("/project/")) return project(url.slice(9)) ?? (trusted() && PROJECT_TYPES.has(path.extname(url).toLowerCase()) ? resolveInside(designs, `.project/${url.slice(9)}`) : null)
     return null
   }
 
@@ -107,6 +110,12 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
     mockups: () => JSON.parse(scan()),
     resolve: (url) => { try { return locate(decodeURIComponent(url)) } catch { return null } },
   })
+
+  const edit = createEditing({ storage, directory: root, designs, trusted, resolveProject: project })
+  const ACTIONS = {
+    "/share": { run: share, names: ["status", "publish", "stop"] },
+    "/edit": { run: edit, names: ["status", "invite", "open", "get", "send", "stop"] },
+  }
 
   let last = ""
   let state
@@ -158,19 +167,20 @@ export async function startCanvas(directory, { onMessage, storage, viewer }) {
 
   // Only the canvas itself may write to the chat box or share: not its mockups, nor other sites open in a browser.
   function receive(req, res, url, origin) {
-    if (!["/message", "/share", "/store"].includes(url) || req.headers.origin !== origin) return void res.writeHead(403).end()
+    if (!["/message", "/share", "/edit", "/store"].includes(url) || req.headers.origin !== origin) return void res.writeHead(403).end()
     let body = ""
     req.on("data", (chunk) => {
       body += chunk
       if (body.length > 200_000) req.destroy()
     })
     req.on("end", async () => {
-      if (url === "/share") {
+      if (ACTIONS[url]) {
         let result
         try {
-          const { action, mode, people } = JSON.parse(body)
-          if (!["status", "publish", "stop"].includes(action)) return void res.writeHead(400).end()
-          result = await share(action, { mode: mode === "people" ? "people" : "link", people: String(people ?? "") })
+          const { action, mode, people, link } = JSON.parse(body)
+          const { run, names } = ACTIONS[url]
+          if (!names.includes(action)) return void res.writeHead(400).end()
+          result = await run(action, { mode: mode === "people" ? "people" : "link", people: String(people ?? ""), url: String(link ?? "") })
         } catch (error) {
           result = { error: error.message }
         }

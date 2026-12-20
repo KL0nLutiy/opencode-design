@@ -13,6 +13,9 @@ const PERMISSIONS = [
   { action: "edit", resource: ".design/*", effect: "allow" },
   { action: "shell", resource: "*", effect: "deny" },
   { action: "subagent", resource: "*", effect: "deny" },
+  // Mockups can come from other people, and text in them could try to steer the model. Leaving the project needs a yes.
+  { action: "webfetch", resource: "*", effect: "ask" },
+  { action: "external_directory", resource: "*", effect: "ask" },
 ]
 
 const object = (properties) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false })
