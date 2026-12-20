@@ -11,7 +11,7 @@ You describe a screen, the model you already use in OpenCode writes it as HTML a
 You need OpenCode Desktop 2.6.3 or newer.
 
 ```sh
-opencode plugin add github:KL0nLutiy/opencode-design
+opencode plugin add "github:KL0nLutiy/opencode-design#semver:>=0.4.0"
 ```
 
 Restart OpenCode Desktop and click **Enable** when it asks about the **Design** plugin. The plugin asks for two capabilities: showing the canvas (`embeds`) and switching the chat between Design and Build mode (`server-write`).
@@ -20,9 +20,15 @@ If you have no `opencode` v2 command, add the plugin to `~/.config/opencode/open
 
 ```jsonc
 {
-  "plugins": ["github:KL0nLutiy/opencode-design"]
+  "plugins": ["github:KL0nLutiy/opencode-design#semver:>=0.4.0"]
 }
 ```
+
+### Updates
+
+Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.4.0` instead.
+
+If you installed an earlier version without `#semver:`, remove it first with `opencode plugin remove github:KL0nLutiy/opencode-design`.
 
 ## Use
 
@@ -36,6 +42,27 @@ On the canvas you can:
 - **Try a screen:** click its name to open it alone, at desktop, tablet or phone width.
 - **Comment:** press <kbd>C</kbd>, click any element and say what should change. The note goes into the chat box, ready to send.
 - **Implement in code:** switches the chat to Build mode and drafts the request to build the design in your app.
+
+## Share
+
+Click **Share** on the canvas and choose who can view:
+
+- **Anyone with the link** opens the mockups in a normal browser, without an account.
+- **Only these GitHub accounts**: GitHub emails each person an invitation to a private repository that holds the link. They accept it, sign in to GitHub and open the design from there.
+
+People can look at the mockups and click through them, but not change them or comment. The link works when your computer is off. **Update** publishes your latest changes under the same link, and **Stop sharing** takes the design down. Both can take about 5 minutes to reach everyone.
+
+Sharing is free and needs [GitHub's command-line tool](https://cli.github.com), signed in with `gh auth login`.
+
+What to know about privacy:
+
+- The mockups are encrypted on your computer and stored as a secret gist in your GitHub account. The key is only in the link, so GitHub can't read the design, but **anyone who gets the link can**.
+- With chosen accounts, GitHub protects the page that holds the link. Someone you invited could still pass the link on. When you remove a person, the design moves to a new link and the old one stops working.
+- People you invite can also edit that private repository, because GitHub has no read-only access for personal repositories. It contains nothing but the link.
+- **Stop sharing** leaves the private repository empty and private. You can delete it on GitHub.
+- Shared mockups run in a sandbox in the viewer and can't send data anywhere. Images from other websites don't load there.
+
+The viewer is the static page in [`docs/`](docs/index.html), published with GitHub Pages. To host your own, set the plugin's `viewer` option to its address.
 
 ## How it works
 
@@ -65,6 +92,8 @@ Clone the repository and add its path to `plugins`:
 | `index.js` | Server part: the Design mode and the call that opens the canvas |
 | `agent.md` | Instructions for Design mode |
 | `canvas.js`, `canvas.html` | The canvas server and page |
+| `share.js` | Encrypts and shares the mockups |
+| `docs/index.html` | The page that opens shared designs |
 | `gui/` | The Design tab in OpenCode Desktop |
 
 This is a community project, not affiliated with OpenCode.

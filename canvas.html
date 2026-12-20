@@ -41,12 +41,22 @@ iframe{display:block;border:0;background:#fff}
 #note p{margin:0 0 6px;color:var(--weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #note textarea{width:100%;height:66px;resize:vertical;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 #note div{display:flex;justify-content:flex-end;gap:4px;margin-top:8px}
+#sharing{position:fixed;right:8px;top:46px;z-index:6;width:340px;max-width:calc(100vw - 16px);padding:14px;background:var(--bar);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 32px #0004}
+#sharing p{margin:10px 0 0;color:var(--weak)}
+#sharing fieldset{margin:10px 0 0;padding:0;border:0}
+#sharing legend{position:absolute;clip-path:inset(50%)}
+#sharing label{display:flex;align-items:center;gap:8px;min-height:28px;cursor:pointer}
+#sharing #people,#sharing #url{width:100%;margin-top:6px;height:30px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:0 8px}
+#sharing div{display:flex;justify-content:flex-end;gap:4px;margin-top:12px}
+#sharing #stop{margin-right:auto;color:#e5484d}
+#sharing button:disabled{opacity:.5;cursor:default}
 .commenting #board,.commenting .shield{cursor:crosshair}
 </style>
 <header id="bar" hidden>
   <div id="tabs" role="tablist" aria-label="Mockups"></div>
   <div id="widths" hidden><button data-w="0">Fit</button><button data-w="1440">Desktop</button><button data-w="820">Tablet</button><button data-w="390">Phone</button></div>
   <button id="comment" aria-pressed="false" title="Click an element to comment on it (C)">Comment</button>
+  <button id="share" aria-expanded="false" title="Share this design as a link">Share</button>
   <button id="implement" class="primary" title="Ask OpenCode to build this design in your code">Implement in code</button>
 </header>
 <main>
@@ -57,6 +67,18 @@ iframe{display:block;border:0;background:#fff}
   <div id="busy" role="status" hidden>Designing…</div>
 </main>
 <div id="mark" hidden></div>
+<section id="sharing" aria-label="Share" hidden>
+  <b></b>
+  <fieldset>
+    <legend>Who can view</legend>
+    <label><input type="radio" name="mode" value="link" checked> Anyone with the link</label>
+    <label><input type="radio" name="mode" value="people"> Only these GitHub accounts</label>
+    <input id="people" placeholder="Usernames, separated by spaces" aria-label="GitHub usernames" spellcheck="false" autocapitalize="off" hidden>
+  </fieldset>
+  <p role="status"></p>
+  <input id="url" readonly aria-label="Share link" hidden>
+  <div><button id="stop" hidden>Stop sharing</button><button id="browse" hidden>Open</button><button id="publish" hidden></button><button id="copy" class="primary" hidden>Copy link</button></div>
+</section>
 <form id="note" hidden><p></p><textarea placeholder="What should change here?" aria-label="Comment"></textarea><div><button type="button" id="cancel">Cancel</button><button class="primary">Add to chat</button></div></form>
 <script>
 const $ = (id) => document.getElementById(id)
@@ -129,7 +151,7 @@ function update(next) {
   }
   if (open && !paths.has(open)) open = null
   $("empty").hidden = data.files.length > 0
-  $("implement").hidden = $("comment").hidden = !data.files.length || !linked
+  $("implement").hidden = $("comment").hidden = $("share").hidden = !data.files.length || !linked
   if (arts.size !== before && !moved) fit()
   else { layout(); applyCam() }
   render()
@@ -238,6 +260,59 @@ $("note").onkeydown = (e) => {
 $("cancel").onclick = closeNote
 $("comment").onclick = () => setCommenting(!commenting)
 $("implement").onclick = () => post({ type: "implement", file: open })
+// Sharing: the plugin encrypts the mockups and stores them in the user's GitHub account. Nothing leaves before a click here.
+let shared = { shared: false }
+const mode = () => document.querySelector("[name=mode]:checked").value
+const names = (text) => text.toLowerCase().split(/[\s,;@]+/).filter(Boolean).sort().join(" ")
+function showShare(working, error) {
+  const people = mode() === "people"
+  const edited = shared.shared && (mode() !== shared.mode || (people && names($("people").value) !== names(shared.people.join(" "))))
+  const current = shared.shared && !edited
+  $("sharing").querySelector("b").textContent = shared.shared ? "This design is shared" : "Share this design"
+  $("people").hidden = !people
+  $("sharing").querySelector("p").textContent = working || error || (edited
+    ? people ? "Update to apply this. GitHub emails new people an invitation, and anyone no longer listed loses access."
+      : "Update to let anyone with the new link view the mockups. The people you invited lose their old link."
+    : current && shared.changed ? "The mockups have changed since you shared them. People see the new version a few minutes after you update."
+    : people ? "GitHub emails them an invitation. They accept it, sign in and open the design. Nobody else can see the link, though someone you invite could pass it on."
+    : current ? "Anyone with the link can view the mockups."
+    : "Anyone with the link can view all the mockups on this canvas, without an account. They are stored encrypted in your GitHub account.")
+  $("url").value = shared.url ?? ""
+  $("url").hidden = $("copy").hidden = $("browse").hidden = !current
+  $("stop").hidden = !shared.shared
+  $("publish").hidden = current && !shared.changed
+  $("publish").textContent = shared.shared ? "Update" : people ? "Invite" : "Create link"
+  $("publish").classList.toggle("primary", !current)
+  for (const el of $("sharing").querySelectorAll("button, input")) el.disabled = !!working
+}
+async function share(action, working) {
+  const body = JSON.stringify({ action, mode: mode(), people: $("people").value })
+  showShare(working)
+  let result
+  try { result = await (await fetch("/share", { method: "POST", body })).json() }
+  catch { result = { error: "OpenCode couldn't be reached. Try again." } }
+  if (result.error) return void showShare("", result.error)
+  shared = result
+  if (action === "stop") return void showShare("", "Sharing has stopped. The old link can keep working for about 5 minutes.")
+  if (shared.shared) {
+    document.querySelector(`[name=mode][value=${shared.mode}]`).checked = true
+    $("people").value = shared.people.join(" ")
+  }
+  showShare()
+  return result
+}
+const copy = () => post({ type: "copy", text: shared.url })
+function toggleShare(on) { closeNote(); $("sharing").hidden = !on; $("share").ariaExpanded = String(on); if (on) share("status", "One moment…") }
+$("share").onclick = () => toggleShare($("sharing").hidden)
+$("publish").onclick = async () => { const url = shared.url; if ((await share("publish", "Encrypting and uploading…")) && shared.url !== url) copy() }
+$("stop").onclick = () => share("stop", "Removing the design…")
+$("copy").onclick = copy
+$("browse").onclick = () => post({ type: "browse", text: shared.url })
+for (const el of document.querySelectorAll("[name=mode]")) el.onchange = () => { showShare(); if (mode() === "people") $("people").focus() }
+$("people").oninput = () => showShare()
+$("people").onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") $("publish").click(); if (e.key === "Escape") toggleShare(false) }
+addEventListener("pointerdown", (e) => { if (!$("sharing").hidden && !e.target.closest("#sharing, #share")) toggleShare(false) }, true)
+
 for (const b of $("widths").children) b.onclick = () => setWidth(+b.dataset.w)
 const center = () => { const b = $("board").getBoundingClientRect(); return [b.width / 2, b.height / 2] }
 $("in").onclick = () => zoomAt(...center(), 1.25)
@@ -274,7 +349,8 @@ board.addEventListener("click", (e) => {
 })
 function keys(e) {
   if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return
-  if (e.key === "Escape") commenting ? setCommenting(false) : show(null)
+  if (e.key === "Escape" && !$("sharing").hidden) toggleShare(false)
+  else if (e.key === "Escape") commenting ? setCommenting(false) : show(null)
   else if (e.key === "c" && !$("comment").hidden) setCommenting(!commenting)
   else if (e.key === "0") { moved = false; fit() }
 }

@@ -13,6 +13,7 @@ export default plugin.defineWindow((ctx) => {
   const Sessions = ctx.GetService("Sessions")
   const Server = ctx.GetService("Server")
   const Toast = ctx.GetService("Toast")
+  const System = ctx.GetService("System")
   const changed = ctx.CreateSignal()
 
   // One canvas per workspace folder, so switching sessions keeps each one's place.
@@ -39,8 +40,18 @@ export default plugin.defineWindow((ctx) => {
       const next = res.json.output.port
       if (next === port) return
       const url = `http://127.0.0.1:${next}/`
-      if (embed) Embeds.Navigate(embed, url)
-      canvases.set(dir, { embed: embed ?? (await Embeds.CreateAsync({ url, title: "Design" })), port: next })
+      if (embed) {
+        canvases.set(dir, { embed, port: next })
+        Embeds.Navigate(embed, url)
+        return
+      }
+      // Show an empty view first and load the canvas a moment later. When a page starts drawing before Desktop shows its
+      // view, as in a tab restored at startup, Desktop can stay on the first picture for good (seen with 2.6.3).
+      const view = await Embeds.CreateAsync({ url: "about:blank", title: "Design", backgroundColor: "bg-base" })
+      canvases.set(dir, { embed: view, port: next })
+      changed.Fire()
+      await task.wait(0.7)
+      Embeds.Navigate(view, url)
     } catch (e) {
       // Keep an open canvas through a short outage: the next call finds the server again.
       if (!embed) canvases.set(dir, { error: message(e) })
@@ -55,6 +66,11 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function receive(msg: any) {
+    if (msg.type === "copy") {
+      System.CopyText(msg.text)
+      Toast.Success("Link copied")
+    }
+    if (msg.type === "browse" && /^https?:\/\//.test(msg.text)) System.OpenExternal(msg.text)
     const session = Sessions.Routed()?.id
     if (msg.type === "comment") {
       void setAgent(session, AGENT)

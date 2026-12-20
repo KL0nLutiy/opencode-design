@@ -1,6 +1,6 @@
 {
   "name": "opencode-design",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Design mockups in the OpenCode chat and see them live on a canvas beside it",
   "keywords": [
     "opencode",
@@ -20,6 +20,7 @@
     "index.js",
     "canvas.js",
     "canvas.html",
+    "share.js",
     "agent.md",
     "gui"
   ],

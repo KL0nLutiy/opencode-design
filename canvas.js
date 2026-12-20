@@ -1,6 +1,7 @@
 import http from "node:http"
 import fs from "node:fs"
 import path from "node:path"
+import { createShares } from "./share.js"
 
 // Read once: a plugin update can remove this version's files while it is still running.
 const PAGE = fs.readFileSync(path.join(import.meta.dirname, "canvas.html"))
@@ -51,9 +52,10 @@ function describe(file, stat) {
 
 /**
  * Serves one workspace's mockups (<directory>/.design/*.html) and the canvas page, on loopback only.
- * `onMessage` gets what the canvas sends to the chat.
+ * `onMessage` gets what the canvas sends to the chat. `storage` remembers the share link, and `viewer` is the page that
+ * opens shared designs.
  */
-export async function startCanvas(directory, onMessage) {
+export async function startCanvas(directory, { onMessage, storage, viewer }) {
   const root = fs.realpathSync(directory)
   const designs = path.join(root, ".design")
   const clients = new Set()
@@ -83,6 +85,18 @@ export async function startCanvas(directory, onMessage) {
     return JSON.stringify({ name: path.basename(root), shared, files })
   }
 
+  function locate(url) {
+    if (url.startsWith("/mock/")) return resolveInside(designs, url.slice(6))
+    if (url.startsWith("/project/") && PROJECT_TYPES.has(path.extname(url).toLowerCase())) return resolveInside(root, url.slice(9))
+    return null
+  }
+
+  const share = createShares({
+    storage, directory: root, viewer, types: TYPES,
+    mockups: () => JSON.parse(scan()),
+    resolve: (url) => { try { return locate(decodeURIComponent(url)) } catch { return null } },
+  })
+
   let last = ""
   let state
   const timer = setInterval(() => {
@@ -104,15 +118,26 @@ export async function startCanvas(directory, onMessage) {
     })
   }
 
-  // Only the canvas itself may write to the chat box, not other sites open in a browser.
+  // Only the canvas itself may write to the chat box or share, not other sites open in a browser.
   function receive(req, res, origin) {
-    if (req.url !== "/message" || req.headers.origin !== origin) return void res.writeHead(403).end()
+    if (!["/message", "/share"].includes(req.url) || req.headers.origin !== origin) return void res.writeHead(403).end()
     let body = ""
     req.on("data", (chunk) => {
       body += chunk
       if (body.length > 20_000) req.destroy()
     })
-    req.on("end", () => {
+    req.on("end", async () => {
+      if (req.url === "/share") {
+        let result
+        try {
+          const { action, mode, people } = JSON.parse(body)
+          if (!["status", "publish", "stop"].includes(action)) return void res.writeHead(400).end()
+          result = await share(action, { mode: mode === "people" ? "people" : "link", people: String(people ?? "") })
+        } catch (error) {
+          result = { error: error.message }
+        }
+        return send(res, TYPES[".json"], JSON.stringify(result))
+      }
       try {
         const { type, file, selector, label, text } = JSON.parse(body)
         onMessage({ type: String(type), file: String(file ?? ""), selector: String(selector ?? ""), label: String(label ?? ""), text: String(text ?? "") })
@@ -139,14 +164,8 @@ export async function startCanvas(directory, onMessage) {
       clients.add(res)
       return void req.on("close", () => clients.delete(res))
     }
-    if (url.startsWith("/mock/")) {
-      const file = resolveInside(designs, url.slice(6))
-      if (file) return sendFile(res, file)
-    }
-    if (url.startsWith("/project/")) {
-      const file = PROJECT_TYPES.has(path.extname(url).toLowerCase()) && resolveInside(root, url.slice(9))
-      if (file) return sendFile(res, file)
-    }
+    const file = locate(url)
+    if (file) return sendFile(res, file)
     res.writeHead(404).end()
   })
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve))

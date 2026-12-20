@@ -4,6 +4,9 @@ import { startCanvas } from "./canvas.js"
 
 const SYSTEM = fs.readFileSync(path.join(import.meta.dirname, "agent.md"), "utf8")
 
+// Opens shared designs. Published from docs/ in this repository; the `viewer` option replaces it.
+const VIEWER = "https://kl0nlutiy.github.io/opencode-design/"
+
 // Design mode changes mockups, never the app. Rules apply in order and the last match wins.
 const PERMISSIONS = [
   { action: "edit", resource: "*", effect: "deny" },
@@ -46,7 +49,11 @@ export default {
     let canvas
     const rpc = await ctx.rpc.register(DesignRpc, {
       open: async (state) => {
-        canvas ??= startCanvas(directory, (message) => void rpc.events.emit("message", { directory, ...message }))
+        canvas ??= startCanvas(directory, {
+          onMessage: (message) => void rpc.events.emit("message", { directory, ...message }),
+          storage: ctx.storage,
+          viewer: ctx.options?.viewer ?? VIEWER,
+        })
         try {
           const { port, setState } = await canvas
           setState(state)

@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<!-- Mockups run inside sandboxed frames that inherit this policy: they can't send data anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src data:; media-src data:; connect-src https://gist.githubusercontent.com; base-uri 'none'; form-action 'none'">
+<title>Shared design</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#efeeec,#161616);--dot:light-dark(#d9d7d3,#262626);--bar:light-dark(#fff,#1c1c1c);--line:light-dark(#e2e0dc,#2e2e2e);--ink:light-dark(#1d1c1a,#ededed);--weak:light-dark(#6f6c66,#9a9a9a);--hover:light-dark(#f0efec,#2a2a2a);--accent:#3b82f6}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;font:14px/1.45 system-ui,sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+a{color:inherit}
+button{font:inherit;color:inherit;background:none;border:0;border-radius:6px;height:32px;padding:0 12px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--hover)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button[aria-selected=true]{background:var(--hover);font-weight:600}
+header{display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--bar);border-bottom:1px solid var(--line)}
+#tabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+#tabs button{flex:none;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+header a{color:var(--weak);font-size:12px;white-space:nowrap;padding:0 6px}
+@media (max-width:560px){header a{display:none}}
+main{position:relative;flex:1;min-height:0;overflow:hidden}
+#board{position:absolute;inset:0;cursor:grab;touch-action:none;background-image:radial-gradient(var(--dot) 1px,transparent 1px);background-size:24px 24px}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+.art{position:absolute}
+.art button{position:absolute;left:0;bottom:100%;height:auto;padding:0 0 6px;background:none;color:var(--weak);transform-origin:0 100%}
+.art button:hover{color:var(--ink)}
+.art iframe{box-shadow:0 1px 2px #0002,0 8px 32px #0002}
+.shield{position:absolute;inset:0}
+iframe{display:block;border:0;background:#fff}
+#screen{position:absolute;inset:0;display:flex;justify-content:center}
+#screen iframe{width:100%;height:100%}
+#zoom{position:absolute;right:12px;bottom:12px;display:flex;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:2px}
+#status{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;gap:6px;padding:24px;background:var(--bg)}
+#status b{font-size:18px}
+#status span{color:var(--weak);max-width:400px}
+</style>
+</head>
+<body>
+<header>
+  <div id="tabs" role="tablist" aria-label="Screens"></div>
+  <a href="https://github.com/KL0nLutiy/opencode-design" target="_blank" rel="noopener">Made with opencode-design</a>
+</header>
+<main>
+  <div id="board" hidden><div id="world"></div></div>
+  <div id="screen" hidden></div>
+  <div id="zoom" hidden><button id="out" aria-label="Zoom out">−</button><button id="pct" title="Fit all screens">100%</button><button id="in" aria-label="Zoom in">+</button></div>
+  <div id="status" role="status"><b>Opening the design…</b><span></span></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+const GAP = 120
+let pages = [], open = null, cam = { x: 0, y: 0, z: 1 }, moved = false
+const arts = new Map(), store = {}, frames = new Map()
+
+function say(title, text) { $("status").hidden = false; $("status").children[0].textContent = title; $("status").children[1].textContent = text }
+const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+
+async function load() {
+  const [, owner, id, key] = /^#([\w-]+)\/([\da-f]+)\/([\w-]{43})$/i.exec(location.hash) ?? []
+  if (!key) return say("This link isn't complete", "Ask for the link again and copy all of it, including the part after the # sign.")
+  let res
+  try { res = await fetch(`https://gist.githubusercontent.com/${owner}/${id}/raw/design.txt`, { referrerPolicy: "no-referrer" }) }
+  catch { return say("The design couldn't be loaded", "Check your internet connection and reload the page.") }
+  if (res.status === 404) return say("This design is no longer shared", "Its owner has stopped sharing it.")
+  if (!res.ok) return say("The design couldn't be loaded", `GitHub answered ${res.status}. Try again in a few minutes.`)
+  try {
+    const data = bytes((await res.text()).trim())
+    const secret = await crypto.subtle.importKey("raw", bytes(key.replaceAll("-", "+").replaceAll("_", "/") + "="), "AES-GCM", false, ["decrypt"])
+    const packed = await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, 12) }, secret, data.slice(12))
+    const design = JSON.parse(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).text())
+    if (design.v !== 1) return say("This design needs a newer viewer", "Reload the page to get the latest version.")
+    pages = design.pages
+    document.title = `${design.name} – shared design`
+  } catch { return say("The design couldn't be opened", "The link may be incomplete. Copy all of it and try again.") }
+  $("status").hidden = true
+  for (const page of pages) addArt(page)
+  // A single screen, or any design on a phone, is easier to read one screen at a time.
+  show(pages.length === 1 || innerWidth < 640 ? pages[0].path : null)
+}
+
+// Runs inside each mockup, whose frame has no origin of its own: it has no storage and can't follow links between files.
+function shim(saved) {
+  const tell = (message) => parent.postMessage({ design: message }, "*")
+  const make = (data, name) => {
+    const set = (k, v) => { data[k] = String(v); tell({ name, data }) }
+    const api = {
+      getItem: (k) => (Object.hasOwn(data, k) ? data[k] : null), setItem: set,
+      removeItem: (k) => { delete data[k]; tell({ name, data }) },
+      clear: () => { for (const k in data) delete data[k]; tell({ name, data }) },
+      key: (i) => Object.keys(data)[i] ?? null,
+    }
+    return new Proxy(api, {
+      get: (t, k) => (k === "length" ? Object.keys(data).length : k in t ? t[k] : data[k]),
+      set: (t, k, v) => (set(k, v), true),
+      deleteProperty: (t, k) => (api.removeItem(k), true),
+    })
+  }
+  for (const name of ["localStorage", "sessionStorage"]) Object.defineProperty(window, name, { value: make(saved[name] ?? {}, name) })
+  const go = (href) => {
+    if (/^https?:/i.test(href)) return window.open(href, "_blank", "noopener")
+    tell({ open: href })
+  }
+  Object.defineProperty(window, "__go", { get: () => "", set: go })
+  window.__goTo = go
+  addEventListener("click", (e) => {
+    const href = e.target.closest?.("a[href]")?.getAttribute("href")
+    if (e.defaultPrevented || !href || /^(#|javascript:|mailto:|tel:)/i.test(href)) return
+    e.preventDefault()
+    go(href)
+  })
+  addEventListener("load", () => tell({ height: document.documentElement.scrollHeight }))
+}
+function source(page) {
+  // location = "details.html" can't be intercepted in a browser, so it is rewritten to a property that can.
+  const html = page.html
+    .replace(/(?<![\w$.]|(?:const|let|var)\s)(?:window\.|document\.)?location(?:\.href)?\s*=(?!=)/g, "window.__go =")
+    .replace(/(?<![\w$.])(?:window\.|document\.)?location\.(?:assign|replace)\(/g, "window.__goTo(")
+  const code = `<script>(${shim})(${JSON.stringify(store).replaceAll("<", "\\u003c")});document.currentScript.remove()<\/script>`
+  const head = /<head\b[^>]*>/i.exec(html) ?? /<html\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html)
+  const at = head ? head.index + head[0].length : 0
+  return html.slice(0, at) + code + html.slice(at)
+}
+function makeFrame(page) {
+  const frame = document.createElement("iframe")
+  frame.sandbox = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+  frame.title = page.title
+  frame.srcdoc = source(page)
+  return frame
+}
+addEventListener("message", (e) => {
+  const message = e.data?.design
+  const frame = [...document.querySelectorAll("iframe")].find((f) => f.contentWindow === e.source)
+  if (!message || !frame) return
+  if (message.name === "localStorage" || message.name === "sessionStorage") store[message.name] = message.data
+  const art = [...arts.values()].find((a) => a.frame === frame)
+  if (art && message.height && art.page.grow) {
+    const h = Math.min(8000, Math.max(art.page.h, Number(message.height) || 0))
+    if (h !== art.h) { art.h = h; moved ? layout() : fit() }
+  }
+  if (!art && typeof message.open === "string") {
+    const target = new URL(message.open, `http://x/${open}`).pathname.slice(1)
+    if (pages.some((p) => p.path === decodeURIComponent(target))) show(decodeURIComponent(target))
+  }
+})
+
+function addArt(page) {
+  const el = document.createElement("div"), name = document.createElement("button"), shield = document.createElement("div"), frame = makeFrame(page)
+  el.className = "art"; shield.className = "shield"
+  name.textContent = page.title
+  name.onclick = () => show(page.path)
+  shield.ondblclick = () => show(page.path)
+  frame.tabIndex = -1
+  el.append(name, frame, shield)
+  $("world").append(el)
+  arts.set(page.path, { el, name, frame, page, h: page.h })
+}
+function layout() {
+  const perRow = Math.max(3600, ...pages.map((p) => p.w))
+  let x = 0, y = 0, row = 0, right = 0
+  for (const { el, frame, page, h } of arts.values()) {
+    if (x && x + page.w > perRow) { x = 0; y += row + GAP * 1.6; row = 0 }
+    Object.assign(el.style, { left: x + "px", top: y + "px", width: page.w + "px", height: h + "px" })
+    Object.assign(frame.style, { width: page.w + "px", height: h + "px" })
+    x += page.w + GAP; row = Math.max(row, h); right = Math.max(right, x - GAP)
+  }
+  return { w: right, h: y + row }
+}
+function apply() {
+  $("world").style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.z})`
+  for (const a of arts.values()) a.name.style.transform = `scale(${1 / cam.z})`
+  $("pct").textContent = Math.round(cam.z * 100) + "%"
+}
+function fit() {
+  const size = layout(), box = $("board").getBoundingClientRect()
+  if (!box.width) return
+  const z = Math.min(1, (box.width - 64) / size.w, Math.max((box.height - 100) / size.h, 0.12))
+  cam = { z, x: Math.max(32, (box.width - size.w * z) / 2), y: Math.max(48, (box.height - size.h * z) / 2) }
+  apply()
+}
+function zoomAt(x, y, factor) {
+  const z = Math.min(2, Math.max(0.05, cam.z * factor))
+  cam = { z, x: x - ((x - cam.x) * z) / cam.z, y: y - ((y - cam.y) * z) / cam.z }
+  moved = true
+  apply()
+}
+function show(path) {
+  open = path
+  const page = pages.find((p) => p.path === path)
+  $("tabs").replaceChildren(...[...(pages.length > 1 ? [{ path: null, title: "All screens" }] : []), ...pages].map((p) => {
+    const b = document.createElement("button")
+    b.role = "tab"; b.textContent = p.title; b.ariaSelected = String(p.path === path); b.onclick = () => show(p.path)
+    return b
+  }))
+  $("board").hidden = $("zoom").hidden = !!page
+  $("screen").hidden = !page
+  if (!page) { $("screen").replaceChildren(); if (!moved) fit(); return }
+  const frame = makeFrame(page)
+  if (page.w <= 500) frame.style.maxWidth = page.w + "px"
+  $("screen").replaceChildren(frame)
+}
+
+const board = $("board"), pointers = new Map()
+board.addEventListener("wheel", (e) => {
+  e.preventDefault()
+  const b = board.getBoundingClientRect()
+  if (e.ctrlKey || e.metaKey) return zoomAt(e.clientX - b.left, e.clientY - b.top, Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.008))
+  cam.x -= e.shiftKey ? e.deltaY : e.deltaX
+  cam.y -= e.shiftKey ? 0 : e.deltaY
+  moved = true
+  apply()
+}, { passive: false })
+board.addEventListener("pointerdown", (e) => {
+  if (e.target.closest("button")) return
+  board.setPointerCapture(e.pointerId)
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+})
+board.addEventListener("pointermove", (e) => {
+  const was = pointers.get(e.pointerId)
+  if (!was) return
+  const now = { x: e.clientX, y: e.clientY }, other = [...pointers].find(([id]) => id !== e.pointerId)?.[1]
+  if (other) {
+    const b = board.getBoundingClientRect(), far = (p) => Math.hypot(p.x - other.x, p.y - other.y)
+    zoomAt((now.x + other.x) / 2 - b.left, (now.y + other.y) / 2 - b.top, far(now) / (far(was) || 1))
+  } else { cam.x += now.x - was.x; cam.y += now.y - was.y; moved = true; apply() }
+  pointers.set(e.pointerId, now)
+})
+for (const type of ["pointerup", "pointercancel"]) board.addEventListener(type, (e) => pointers.delete(e.pointerId))
+const middle = () => { const b = board.getBoundingClientRect(); return [b.width / 2, b.height / 2] }
+$("in").onclick = () => zoomAt(...middle(), 1.25)
+$("out").onclick = () => zoomAt(...middle(), 0.8)
+$("pct").onclick = () => { moved = false; fit() }
+addEventListener("resize", () => { if (!moved && !open) fit() })
+addEventListener("hashchange", () => location.reload())
+load()
+</script>
+</body>
+</html>
