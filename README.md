@@ -26,7 +26,7 @@ If you have no `opencode` v2 command, add the plugin to `~/.config/opencode/open
 
 ### Updates
 
-Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.6.0` instead.
+Installed this way, the plugin updates itself: OpenCode looks for a new version when it starts and every 24 hours. Desktop then asks you to click **Enable** again, because the plugin's files have changed. To update right away, run `opencode plugin update`. To stay on one version, install `github:KL0nLutiy/opencode-design#v0.7.0` instead.
 
 If you installed an earlier version without `#semver:`, remove it first with `opencode plugin remove github:KL0nLutiy/opencode-design`.
 
